@@ -1,0 +1,14 @@
+{
+  "name": "ItemIdDisplay",
+  "version": "1.8.0",
+  "displayName": "Item ID Display",
+  "author": "NurdW",
+  "description": "Shows an item's TemplateId in the inspect window with a copy-to-clipboard button. Works for vanilla and modded items.",
+  "sptVersion": "~4.1.0",
+  "dependencies": [],
+  "incompatibilities": [],
+  "conflictsWith": [],
+  "features": {},
+  "requiredFeatures": {},
+  "priority": 0
+}

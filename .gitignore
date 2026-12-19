@@ -1,0 +1,11 @@
+# Build output
+bin/
+obj/
+
+# Local staging / session artifacts
+quma-upload/
+.pi/
+
+# IDE
+.vs/
+*.user
