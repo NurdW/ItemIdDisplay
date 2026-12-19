@@ -71,3 +71,7 @@ Spacing constants live at the top of `InfoWindowShowPatch.cs`: `RowIndent`, `Row
 
 If you *examine* an unexamined item while the window is already open, the row stays put;
 reopening the window always lays it out fresh.
+
+## License
+
+GPL-3.0-or-later. See [LICENSE](LICENSE).
