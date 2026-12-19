@@ -3,6 +3,8 @@
   "version": "1.8.0",
   "displayName": "Item ID Display",
   "author": "NurdW",
+  "license": "MIT",
+  "gitUrl": "https://github.com/NurdW/ItemIdDisplay",
   "description": "Shows an item's TemplateId in the inspect window with a copy-to-clipboard button. Works for vanilla and modded items.",
   "sptVersion": "~4.1.0",
   "dependencies": [],

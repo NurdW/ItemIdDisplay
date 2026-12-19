@@ -9,3 +9,7 @@ quma-upload/
 # IDE
 .vs/
 *.user
+
+# Forge package output
+dist/
+*.zip
