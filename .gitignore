@@ -13,3 +13,6 @@ quma-upload/
 # Forge package output
 dist/
 *.zip
+
+# Local agent instructions
+AGENTS.md

@@ -14,6 +14,18 @@ ID: 599860ac86f77436b225ed1a   ⧉
 Clicking the icon copies just the id (no `ID: ` prefix) to your clipboard; the icon flashes
 green to confirm.
 
+## Toggle key
+
+The id row can be switched on and off with a key — **F7 by default**. The current state is
+remembered, so the mod comes back the way you left it next launch.
+
+Both settings live in the BepInEx config (`BepInEx/config/com.slopbot.itemiddisplay.cfg`),
+so they show up in the in-game **F12 settings menu** — including [Better
+BepInEx](https://sp-mod.com/mod/3207/better-bepinex), where the key also appears on its
+Keybinds page. You can change the key there (modifier combos like `Ctrl + F7` work), flip
+the display on/off from the menu too, or set the key to `None` to disable the hotkey.
+Toggling — by key or menu — updates inspect windows that are already open.
+
 Works for **vanilla and modded items** alike — every item carries a `TemplateId`, so nothing
 special is needed for mod-added items.
 

@@ -1,5 +1,6 @@
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using System.Reflection;
 using EFT;
 using EFT.InventoryLogic;
@@ -59,7 +60,31 @@ namespace ItemIdDisplay
                     return;
                 }
 
-                var labels = __instance._itemSpecificationPanel?._itemLabels;
+                // Remember open windows so pressing the toggle key can add/remove
+                // the row in windows that are already on screen.
+                Track(__instance, itemContext);
+
+                if (!Plugin.IdsEnabled.Value)
+                {
+                    RemoveRow(__instance);
+                    return;
+                }
+
+                AddRow(__instance, itemContext);
+            }
+            catch (Exception ex)
+            {
+                Plugin.Log?.LogWarning($"ItemIdDisplay: could not add id row — {ex.Message}");
+            }
+        }
+
+        // Builds the id row + copy button. Idempotent: re-running replaces the old row.
+        private static void AddRow(InfoWindow window, ItemContext itemContext)
+        {
+            try
+            {
+                var item = itemContext.Item;
+                var labels = window._itemSpecificationPanel?._itemLabels;
                 var typeText = labels?._itemType;
                 var typeRt = typeText?.rectTransform;
                 // Parent to the type label's own container so the row is glued to
@@ -164,6 +189,91 @@ namespace ItemIdDisplay
             catch (Exception ex)
             {
                 Plugin.Log?.LogWarning($"ItemIdDisplay: could not add id row — {ex.Message}");
+            }
+        }
+
+        // Takes the id row + copy button back out of one window (no-op if absent).
+        private static void RemoveRow(InfoWindow window)
+        {
+            var parent = window._itemSpecificationPanel?._itemLabels?._itemType?.rectTransform?.parent as RectTransform;
+            if (parent == null)
+            {
+                return;
+            }
+            DestroyChild(parent, RowName);
+            DestroyChild(parent, ButtonName);
+        }
+
+        // --- live refresh on toggle -------------------------------------------------
+        // Weak refs so closed/forgotten windows can still be garbage-collected.
+        private class TrackedWindow
+        {
+            public WeakReference<InfoWindow> Window;
+            public WeakReference<ItemContext> Context;
+        }
+
+        private static readonly List<TrackedWindow> _shown = new List<TrackedWindow>();
+
+        private static void Track(InfoWindow window, ItemContext context)
+        {
+            Prune();
+            foreach (var t in _shown)
+            {
+                if (t.Window.TryGetTarget(out var w) && w == window)
+                {
+                    // Same window reopened (possibly with a different item) — refresh its context.
+                    t.Context = new WeakReference<ItemContext>(context);
+                    return;
+                }
+            }
+            _shown.Add(new TrackedWindow
+            {
+                Window = new WeakReference<InfoWindow>(window),
+                Context = new WeakReference<ItemContext>(context),
+            });
+        }
+
+        private static void Prune()
+        {
+            // Unity's == treats destroyed objects as null, so closed windows drop out here.
+            _shown.RemoveAll(t => !t.Window.TryGetTarget(out var w) || w == null);
+        }
+
+        // Called after the toggle flips (key press or F12 menu change): re-applies or
+        // strips the row in every inspect window that is currently open.
+        internal static void RefreshOpenWindows()
+        {
+            try
+            {
+                Prune();
+                foreach (var t in _shown)
+                {
+                    if (!t.Window.TryGetTarget(out var win) || win == null)
+                    {
+                        continue;
+                    }
+                    if (!win.gameObject.activeInHierarchy)
+                    {
+                        continue; // window closed but not yet collected
+                    }
+                    if (!t.Context.TryGetTarget(out var ctx) || ctx?.Item == null)
+                    {
+                        continue;
+                    }
+
+                    if (Plugin.IdsEnabled.Value)
+                    {
+                        AddRow(win, ctx);
+                    }
+                    else
+                    {
+                        RemoveRow(win);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Plugin.Log?.LogWarning($"ItemIdDisplay: refresh failed — {ex.Message}");
             }
         }
 
