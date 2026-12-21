@@ -31,6 +31,21 @@ namespace ItemIdDisplay
         internal const string AttributeName = "itemid/TemplateId";
 
         private static Sprite _icon;
+        private static Sprite _solid;
+
+        // 1x1 white pixel — an Image needs real geometry to be hit-tested.
+        internal static Sprite SolidSprite()
+        {
+            if (_solid == null)
+            {
+                var tex = new Texture2D(1, 1);
+                tex.SetPixel(0, 0, Color.white);
+                tex.Apply();
+                _solid = Sprite.Create(tex, new Rect(0, 0, 1, 1), new Vector2(0.5f, 0.5f));
+                _solid.hideFlags = HideFlags.HideAndDontSave;
+            }
+            return _solid;
+        }
 
         // Copy glyph: two overlapping square outlines, drawn once at runtime so
         // the mod ships no binary assets. 14x14 matches the other compact tags.
@@ -306,25 +321,14 @@ namespace ItemIdDisplay
                     return;
                 }
 
-                // Invisible click layer over the whole tag.
-                var go = new GameObject("IdCopyClickArea", typeof(RectTransform), typeof(Image), typeof(IdTag.ClickProbe));
-                go.transform.SetParent(__instance.transform, false);
-                var rt = (RectTransform)go.transform;
-                rt.anchorMin = Vector2.zero;
-                rt.anchorMax = Vector2.one;
-                rt.offsetMin = Vector2.zero;
-                rt.offsetMax = Vector2.zero;
-                rt.SetAsLastSibling();
-                var img = go.GetComponent<Image>();
-                img.color = new Color(1f, 1f, 1f, 0f);
-                img.raycastTarget = true;
-                go.layer = __instance.gameObject.layer;
-
                 var nameText = __instance.NameText;
-                var probe = go.GetComponent<IdTag.ClickProbe>();
-                probe.OnClick = () =>
+
+                // Copy action, attached in two places (see below) so whichever
+                // graphic the pointer actually hits bubbles the press to a handler.
+                void Copy()
                 {
                     GUIUtility.systemCopyBuffer = id;
+                    Plugin.Log?.LogDebug($"ItemIdDisplay: id copied to clipboard ({id})");
                     if (nameText != null)
                     {
                         var restore = nameText.color;
@@ -334,7 +338,40 @@ namespace ItemIdDisplay
                             Plugin.Instance.StartCoroutine(IdTag.FlashBack(nameText, restore));
                         }
                     }
-                };
+                }
+
+                // 1) Handler on the tag root: any press on a raycastable child
+                //    (box background, icon, text) bubbles up to this.
+                var rootProbe = __instance.GetComponent<IdTag.ClickProbe>();
+                if (rootProbe == null)
+                {
+                    rootProbe = __instance.gameObject.AddComponent<IdTag.ClickProbe>();
+                }
+                rootProbe.OnClick = Copy;
+
+                // 2) Invisible full-cover click layer, in case the tag's own
+                //    graphics are not raycast targets. Uses a near-invisible
+                //    solid sprite (a null-sprite Image can skip hit-testing).
+                var old = __instance.transform.Find("IdCopyClickArea");
+                if (old != null)
+                {
+                    UnityEngine.Object.Destroy(old.gameObject);
+                }
+                var go = new GameObject("IdCopyClickArea", typeof(RectTransform), typeof(Image), typeof(IdTag.ClickProbe));
+                go.transform.SetParent(__instance.transform, false);
+                var rt = (RectTransform)go.transform;
+                rt.anchorMin = Vector2.zero;
+                rt.anchorMax = Vector2.one;
+                rt.offsetMin = Vector2.zero;
+                rt.offsetMax = Vector2.zero;
+                rt.sizeDelta = new Vector2(Mathf.Max(rt.sizeDelta.x, 40f), Mathf.Max(rt.sizeDelta.y, 16f));
+                rt.SetAsLastSibling();
+                var img = go.GetComponent<Image>();
+                img.sprite = IdTag.SolidSprite();
+                img.color = new Color(1f, 1f, 1f, 0.01f);
+                img.raycastTarget = true;
+                go.layer = __instance.gameObject.layer;
+                go.GetComponent<IdTag.ClickProbe>().OnClick = Copy;
             }
             catch (Exception ex)
             {
