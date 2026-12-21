@@ -2,21 +2,28 @@
 
 An [SPT](https://spt-foundry.com) (Single Player Tarkov) **4.1.x** client mod that shows an
 item's **TemplateId** — the "item id" you see in databases, commands, and mod configs —
-inside the Tarkov inspect window, on its own line right under the item-type text in the
-top-left, with a small **copy icon** beside it.
+inside the Tarkov inspect window, as a **tag in the bottom attribute row** (the same row
+as "Cannot be listed on flea market" / "Cash balance").
 
 ```
-PP-19-01 Vityaz 30-round magazine
-Weapon parts & mods > Gear mods > Magazines
-ID: 599860ac86f77436b225ed1a   ⧉
+┌──────────────────────────────────────────────┐
+│ PP-19-01 Vityaz 30-round magazine            │
+│ Weapon parts & mods > Gear mods > Magazines  │
+│                                              │
+│   [ item image ]                             │
+│                                              │
+│ ⚖ 1.5 kg        [durability bar]             │
+│                                              │
+│ [🗙 Cannot be listed on flea market] [🗐 ID: 599860ac86f77436b225ed1a] │
+└──────────────────────────────────────────────┘
 ```
 
-Clicking the icon copies just the id (no `ID: ` prefix) to your clipboard; the icon flashes
-green to confirm.
+Clicking the tag copies just the id (no `ID: ` prefix) to your clipboard; the tag text
+flashes green to confirm.
 
 ## Toggle key
 
-The id row can be switched on and off with a key — **F7 by default**. The current state is
+The id tag can be switched on and off with a key — **F7 by default**. The current state is
 remembered, so the mod comes back the way you left it next launch.
 
 Both settings live in the BepInEx config (`BepInEx/config/com.slopbot.itemiddisplay.cfg`),
@@ -32,12 +39,15 @@ special is needed for mod-added items.
 ## How it works
 
 It's a small C# BepInEx plugin (SPT 4.x client mods are C#, not the old JavaScript style).
-It uses a Harmony *postfix* on `EFT.UI.InfoWindow.Show(...)` — the method that opens the
-inspect window — and adds a small row (id text + copy button) under the item-type label.
-The row is built at runtime by cloning the game's own type label, so it matches the game
-font and moves with the window. The copy fires on pointer-down and calls `eventData.Use()`
-so the window's drag handler can't swallow the click. No game files are edited; it loads as
-a normal mod.
+The inspect window's bottom tag row is built by the game itself: `ItemSpecificationPanel.
+RecreateAttributeBars()` walks `item.Attributes` and renders every "compact" attribute as
+one of those boxes. The mod puts a Harmony *prefix + finalizer* on that method and injects
+a temporary fake attribute (`"ID: …"`) while it runs — so the game lays the tag out itself,
+in its own style, and the attribute list stays clean afterwards. A postfix on
+`CompactCharacteristicPanel.Show` makes the tag clickable (click = copy), and a prefix on
+`StaticIcons.GetAttributeIcon` gives it a small copy icon drawn at runtime. A postfix on
+`InfoWindow.Show` just remembers open windows so toggling refreshes them live. No game
+files are edited; it loads as a normal mod.
 
 ## Want to see *which mod* added an item?
 
@@ -76,13 +86,14 @@ Delete the `ItemIdDisplay` folder from `BepInEx/plugins`. Nothing else was touch
 
 ## Tuning
 
-Spacing constants live at the top of `InfoWindowShowPatch.cs`: `RowIndent`, `RowDrop`,
-`ButtonGap`. If a future SPT/EFT update redesigns the inspect window, these may need a nudge.
+The fake attribute id and tag name live at the top of `InfoWindowShowPatch.cs`
+(`IdTag.AttributeId`, `IdTag.AttributeName`). The id tag is appended after the game's own
+tags in the row; if a future SPT/EFT update changes the compact row, that's where to nudge.
 
 ## Known limitation
 
-If you *examine* an unexamined item while the window is already open, the row stays put;
-reopening the window always lays it out fresh.
+The id tag only appears in **inspect windows** (right-click → Inspect), not in handbook or
+trader item views — those reuse the same panel, and the mod deliberately skips them.
 
 ## License
 

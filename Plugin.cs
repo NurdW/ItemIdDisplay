@@ -6,8 +6,9 @@ using UnityEngine;
 namespace ItemIdDisplay
 {
     // Displays an item's TemplateId (the "item id") in the Tarkov inspect window,
-    // with a copy-to-clipboard button. Works for vanilla and modded items alike,
-    // since every item carries a TemplateId.
+    // as a compact attribute tag in the bottom tag row (next to the game's own tags
+    // like "Cash balance"). Clicking the tag copies the id to the clipboard.
+    // Works for vanilla and modded items alike, since every item carries a TemplateId.
     //
     // The display can be toggled with a configurable key (default F7). Both settings
     // are plain BepInEx config entries, so they show up in the stock F12 menu and in
@@ -17,7 +18,7 @@ namespace ItemIdDisplay
     {
         public const string Guid = "com.slopbot.itemiddisplay";
         public const string Name = "Item ID Display";
-        public const string Version = "1.9.0";
+        public const string Version = "1.9.1";
 
         internal static ManualLogSource Log;
         internal static Plugin Instance;
@@ -26,7 +27,7 @@ namespace ItemIdDisplay
         // None disables the hotkey entirely.
         internal static ConfigEntry<KeyboardShortcut> ToggleKey;
 
-        // Whether the id row is shown. Persisted, so the last state survives restarts.
+        // Whether the id tag is shown. Persisted, so the last state survives restarts.
         internal static ConfigEntry<bool> IdsEnabled;
 
         private void Awake()
@@ -39,7 +40,7 @@ namespace ItemIdDisplay
                 "ToggleKey",
                 new KeyboardShortcut(KeyCode.F7),
                 new ConfigDescription(
-                    "Key that shows/hides the item id row. Supports modifiers, e.g. 'Ctrl + F7'. " +
+                    "Key that shows/hides the item id tag. Supports modifiers, e.g. 'Ctrl + F7'. " +
                     "Set to None to disable the hotkey (the Enabled setting then applies as-is)."));
 
             IdsEnabled = Config.Bind(
@@ -47,14 +48,20 @@ namespace ItemIdDisplay
                 "Enabled",
                 true,
                 new ConfigDescription(
-                    "Whether the item id row is shown in the inspect window. Press ToggleKey " +
+                    "Whether the item id tag is shown in the inspect window. Press ToggleKey " +
                     "(default F7) to flip this; the last state is remembered between launches."));
 
             // React when Enabled is flipped from the F12 settings menu instead of the key.
             Config.SettingChanged += OnSettingChanged;
 
-            // Put the id line + copy button under the item-type label in the inspect window.
+            // Track open inspect windows (for live refresh when toggling).
             new InfoWindowShowPatch().Enable();
+            // Inject the id as a compact attribute tag into the bottom tag row.
+            new AttributeBarsPatch().Enable();
+            // Give the tag its copy icon.
+            new AttributeIconPatch().Enable();
+            // Make the tag clickable (click = copy the id).
+            new CompactTagShowPatch().Enable();
 
             Log.LogInfo($"{Name} v{Version} loaded. Toggle key: {ToggleKey.Value.Serialize()}, display {(IdsEnabled.Value ? "ON" : "OFF")}.");
         }

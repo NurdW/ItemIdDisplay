@@ -15,25 +15,91 @@ using UnityEngine.UI;
 
 namespace ItemIdDisplay
 {
-    // After the inspect window is shown, add a row under the item-type text
-    // (top-left of the window) with the item's TemplateId and a copy icon button.
+    // The id is shown as a compact attribute tag in the bottom row of the inspect
+    // window — the same row as "Cannot be listed on flea market" / "Cash balance".
+    // The game builds that row from item.Attributes inside RecreateAttributeBars,
+    // so we inject a temporary fake attribute while that method runs (the same
+    // trick Interface10 uses for its flea-market tag) and let the game lay the tag
+    // out itself. Clicking the tag copies the raw id to the clipboard.
+
+    // Shared helpers for the id tag.
+    internal static class IdTag
+    {
+        // Fake attribute id. Interface10 uses 7001 for its flea tag; we pick the
+        // next free number to avoid colliding with it.
+        internal const int AttributeId = 7002;
+        internal const string AttributeName = "itemid/TemplateId";
+
+        private static Sprite _icon;
+
+        // Copy glyph: two overlapping square outlines, drawn once at runtime so
+        // the mod ships no binary assets. 14x14 matches the other compact tags.
+        internal static Sprite Icon()
+        {
+            if (_icon == null)
+            {
+                const int s = 14;
+                var tex = new Texture2D(s, s, TextureFormat.RGBA32, false);
+                var px = new Color[s * s];
+                var clear = new Color(0, 0, 0, 0);
+                var ink = Color.white;
+                for (int i = 0; i < px.Length; i++)
+                {
+                    px[i] = clear;
+                }
+                // Back sheet (top-left), front sheet (bottom-right) drawn over it.
+                Outline(px, s, 1, 7, 6, 12, ink);
+                Outline(px, s, 5, 1, 12, 8, ink);
+                tex.SetPixels(px);
+                tex.Apply();
+                _icon = Sprite.Create(tex, new Rect(0, 0, s, s), new Vector2(0.5f, 0.5f));
+                _icon.hideFlags = HideFlags.HideAndDontSave;
+            }
+            return _icon;
+        }
+
+        // 1px rectangular outline inside [x0..x1] x [y0..y1].
+        private static void Outline(Color[] px, int s, int x0, int y0, int x1, int y1, Color c)
+        {
+            for (int y = y0; y <= y1; y++)
+            {
+                for (int x = x0; x <= x1; x++)
+                {
+                    bool edge = x == x0 || x == x1 || y == y0 || y == y1;
+                    if (edge)
+                    {
+                        px[y * s + x] = c;
+                    }
+                }
+            }
+        }
+
+        // Copy on pointer-DOWN + eventData.Use() so the window drag handler cannot
+        // capture the press and swallow the click (same as the old copy button).
+        internal class ClickProbe : MonoBehaviour, IPointerDownHandler
+        {
+            public Action OnClick;
+
+            public void OnPointerDown(PointerEventData eventData)
+            {
+                eventData.Use();
+                OnClick?.Invoke();
+            }
+        }
+
+        internal static IEnumerator FlashBack(TextMeshProUGUI text, Color restore)
+        {
+            yield return new WaitForSecondsRealtime(0.4f);
+            if (text != null)
+            {
+                text.color = restore;
+            }
+        }
+    }
+
+    // Remembers open inspect windows so the toggle key can refresh their tag row.
     internal class InfoWindowShowPatch : ModulePatch
     {
-        private const string RowName = "ItemIdRow";
-        private const string ButtonName = "CopyIdButton";
-
-        private const float RowHeight = 16f;
-        private const float ButtonWidth = 18f;
-        private const float ButtonGap = 8f;
-
-        // Offsets relative to the type label, in px.
-        private const float RowIndent = 6f;
-        private const float RowDrop = 10f;
-        private const float RowDropWithTag = 28f;
-
-        private static Sprite _hollowSquare;
-        private static Sprite _solid;
-
         protected override MethodBase GetTargetMethod()
         {
             return AccessTools.Method(
@@ -50,205 +116,51 @@ namespace ItemIdDisplay
         }
 
         [PatchPostfix]
-        private static void Postfix(InfoWindow __instance, ItemContext itemContext)
+        private static void Postfix(InfoWindow __instance)
         {
             try
             {
-                var item = itemContext?.Item;
-                if (__instance == null || item == null)
-                {
-                    return;
-                }
-
-                // Remember open windows so pressing the toggle key can add/remove
-                // the row in windows that are already on screen.
-                Track(__instance, itemContext);
-
-                if (!Plugin.IdsEnabled.Value)
-                {
-                    RemoveRow(__instance);
-                    return;
-                }
-
-                AddRow(__instance, itemContext);
+                Track(__instance);
             }
             catch (Exception ex)
             {
-                Plugin.Log?.LogWarning($"ItemIdDisplay: could not add id row — {ex.Message}");
+                Plugin.Log?.LogWarning($"ItemIdDisplay: could not track inspect window — {ex.Message}");
             }
         }
 
-        // Builds the id row + copy button. Idempotent: re-running replaces the old row.
-        private static void AddRow(InfoWindow window, ItemContext itemContext)
-        {
-            try
-            {
-                var item = itemContext.Item;
-                var labels = window._itemSpecificationPanel?._itemLabels;
-                var typeText = labels?._itemType;
-                var typeRt = typeText?.rectTransform;
-                // Parent to the type label's own container so the row is glued to
-                // this window's type text and moves with it (no world coords, no
-                // cross-window mixups when several inspect windows exist).
-                var parent = typeRt?.parent as RectTransform;
-                if (parent == null)
-                {
-                    return;
-                }
-
-                DestroyChild(parent, RowName);
-                DestroyChild(parent, ButtonName);
-
-                string id = item.TemplateId;
-                if (string.IsNullOrEmpty(id))
-                {
-                    return;
-                }
-
-                int uiLayer = typeText.gameObject.layer;
-                bool tagVisible = IsTagVisible(labels);
-                float drop = tagVisible ? RowDropWithTag : RowDrop;
-                float typeH = typeRt.rect.height > 0f ? typeRt.rect.height : 15f;
-                Vector2 basePos = typeRt.anchoredPosition;
-
-                // --- ID text: clone the type label so font/material match the game ---
-                var rowGo = UnityEngine.Object.Instantiate(typeText.gameObject, parent);
-                rowGo.name = RowName;
-                var idText = rowGo.GetComponent<TextMeshProUGUI>();
-                idText.text = "ID: " + id;
-                idText.color = new Color(0.62f, 0.62f, 0.62f);
-                idText.enableWordWrapping = false;
-                idText.raycastTarget = false;
-                if (idText.enableAutoSizing)
-                {
-                    idText.enableAutoSizing = false;
-                }
-                var rowRt = (RectTransform)rowGo.transform;
-                rowRt.anchorMin = typeRt.anchorMin;
-                rowRt.anchorMax = typeRt.anchorMax;
-                rowRt.pivot = typeRt.pivot;
-                rowRt.sizeDelta = new Vector2(320f, RowHeight);
-                rowRt.anchoredPosition = basePos + new Vector2(RowIndent, -typeH - drop);
-                SetLayerRecursive(rowGo, uiLayer);
-                rowGo.transform.SetAsLastSibling();
-
-                // --- Copy button, to the right of the id text ---
-                float textWidth = idText.GetPreferredValues(idText.text).x;
-
-                var btnGo = new GameObject(ButtonName, typeof(RectTransform), typeof(Image), typeof(Button));
-                btnGo.transform.SetParent(parent, false);
-                var btnRt = (RectTransform)btnGo.transform;
-                btnRt.anchorMin = typeRt.anchorMin;
-                btnRt.anchorMax = typeRt.anchorMax;
-                btnRt.pivot = typeRt.pivot;
-                btnRt.sizeDelta = new Vector2(ButtonWidth, RowHeight);
-                btnRt.anchoredPosition = rowRt.anchoredPosition + new Vector2(textWidth + ButtonGap, 0f);
-
-                var bg = btnGo.GetComponent<Image>();
-                bg.sprite = SolidSprite();
-                bg.color = new Color(1f, 1f, 1f, 0.25f);
-                bg.raycastTarget = true;
-
-                var btn = btnGo.GetComponent<Button>();
-                btn.targetGraphic = bg;
-                btn.interactable = true;
-                btn.transition = Selectable.Transition.ColorTint;
-                var colors = btn.colors;
-                colors.normalColor = new Color(1f, 1f, 1f, 0.2f);
-                colors.highlightedColor = new Color(1.4f, 1.4f, 1.4f, 1f);
-                colors.pressedColor = new Color(1.8f, 1.8f, 1.8f, 1f);
-                colors.selectedColor = Color.white;
-                colors.fadeDuration = 0.05f;
-                btn.colors = colors;
-
-                var iconColor = new Color(0.85f, 0.85f, 0.85f);
-                var back = MakeIconSquare(btnGo.transform, new Vector2(2.2f, 2.2f), new Vector2(8f, 9f), iconColor);
-                var front = MakeIconSquare(btnGo.transform, new Vector2(-1.2f, -1.2f), new Vector2(8f, 9f), iconColor);
-                SetLayerRecursive(btnGo, uiLayer);
-                btnGo.transform.SetAsLastSibling();
-
-                // Raise the caption above the Contents panel so the button is not
-                // occluded for raycasting (Contents otherwise covers this area).
-                parent.SetAsLastSibling();
-
-                var probe = btnGo.AddComponent<ClickProbe>();
-                probe.Label = "copybtn";
-                probe.OnClick = () =>
-                {
-                    GUIUtility.systemCopyBuffer = id;
-                    var bi = back.GetComponent<Image>();
-                    var fi = front.GetComponent<Image>();
-                    if (bi != null) bi.color = Color.green;
-                    if (fi != null) fi.color = Color.green;
-                    if (Plugin.Instance != null)
-                    {
-                        Plugin.Instance.StartCoroutine(FlashBack(bi, fi, iconColor));
-                    }
-                };
-            }
-            catch (Exception ex)
-            {
-                Plugin.Log?.LogWarning($"ItemIdDisplay: could not add id row — {ex.Message}");
-            }
-        }
-
-        // Takes the id row + copy button back out of one window (no-op if absent).
-        private static void RemoveRow(InfoWindow window)
-        {
-            var parent = window._itemSpecificationPanel?._itemLabels?._itemType?.rectTransform?.parent as RectTransform;
-            if (parent == null)
-            {
-                return;
-            }
-            DestroyChild(parent, RowName);
-            DestroyChild(parent, ButtonName);
-        }
-
-        // --- live refresh on toggle -------------------------------------------------
         // Weak refs so closed/forgotten windows can still be garbage-collected.
-        private class TrackedWindow
-        {
-            public WeakReference<InfoWindow> Window;
-            public WeakReference<ItemContext> Context;
-        }
+        private static readonly List<WeakReference<InfoWindow>> _shown = new List<WeakReference<InfoWindow>>();
 
-        private static readonly List<TrackedWindow> _shown = new List<TrackedWindow>();
-
-        private static void Track(InfoWindow window, ItemContext context)
+        private static void Track(InfoWindow window)
         {
             Prune();
-            foreach (var t in _shown)
+            foreach (var wr in _shown)
             {
-                if (t.Window.TryGetTarget(out var w) && w == window)
+                if (wr.TryGetTarget(out var w) && w == window)
                 {
-                    // Same window reopened (possibly with a different item) — refresh its context.
-                    t.Context = new WeakReference<ItemContext>(context);
                     return;
                 }
             }
-            _shown.Add(new TrackedWindow
-            {
-                Window = new WeakReference<InfoWindow>(window),
-                Context = new WeakReference<ItemContext>(context),
-            });
+            _shown.Add(new WeakReference<InfoWindow>(window));
         }
 
         private static void Prune()
         {
             // Unity's == treats destroyed objects as null, so closed windows drop out here.
-            _shown.RemoveAll(t => !t.Window.TryGetTarget(out var w) || w == null);
+            _shown.RemoveAll(wr => !wr.TryGetTarget(out var w) || w == null);
         }
 
-        // Called after the toggle flips (key press or F12 menu change): re-applies or
-        // strips the row in every inspect window that is currently open.
+        // Called after the toggle flips (key press or F12 menu change): rebuilds the
+        // tag row in every inspect window that is currently open. The attribute-bars
+        // prefix decides whether the id tag goes in, so this works for both directions.
         internal static void RefreshOpenWindows()
         {
             try
             {
                 Prune();
-                foreach (var t in _shown)
+                foreach (var wr in _shown)
                 {
-                    if (!t.Window.TryGetTarget(out var win) || win == null)
+                    if (!wr.TryGetTarget(out var win) || win == null)
                     {
                         continue;
                     }
@@ -256,19 +168,12 @@ namespace ItemIdDisplay
                     {
                         continue; // window closed but not yet collected
                     }
-                    if (!t.Context.TryGetTarget(out var ctx) || ctx?.Item == null)
+                    var panel = win._itemSpecificationPanel;
+                    if (panel == null)
                     {
                         continue;
                     }
-
-                    if (Plugin.IdsEnabled.Value)
-                    {
-                        AddRow(win, ctx);
-                    }
-                    else
-                    {
-                        RemoveRow(win);
-                    }
+                    panel.RecreateAttributeBars();
                 }
             }
             catch (Exception ex)
@@ -276,109 +181,165 @@ namespace ItemIdDisplay
                 Plugin.Log?.LogWarning($"ItemIdDisplay: refresh failed — {ex.Message}");
             }
         }
+    }
 
-        // Copy on pointer-DOWN + eventData.Use() so the window drag handler cannot
-        // capture the press and swallow the click.
-        private class ClickProbe : MonoBehaviour, IPointerDownHandler
+    // Injects the temporary "ID: ..." compact attribute while the game rebuilds the
+    // bottom tag row. Only for inspect windows (InfoWindow), only while enabled.
+    internal class AttributeBarsPatch : ModulePatch
+    {
+        private static readonly AccessTools.FieldRef<ItemSpecificationPanel, Item> PanelItem =
+            AccessTools.FieldRefAccess<ItemSpecificationPanel, Item>("_item");
+
+        protected override MethodBase GetTargetMethod()
         {
-            public string Label = "btn";
-            public Action OnClick;
+            return AccessTools.Method(typeof(ItemSpecificationPanel), "RecreateAttributeBars");
+        }
 
-            public void OnPointerDown(PointerEventData eventData)
+        [PatchPrefix]
+        private static void Prefix(ItemSpecificationPanel __instance, out ItemAttribute __state)
+        {
+            __state = null;
+            try
             {
-                eventData.Use();
-                OnClick?.Invoke();
-            }
-        }
-
-        private static GameObject MakeIconSquare(Transform parent, Vector2 offset, Vector2 size, Color color)
-        {
-            var go = new GameObject("IconSquare", typeof(RectTransform), typeof(Image));
-            go.transform.SetParent(parent, false);
-            var rt = (RectTransform)go.transform;
-            rt.anchorMin = new Vector2(0.5f, 0.5f);
-            rt.anchorMax = new Vector2(0.5f, 0.5f);
-            rt.pivot = new Vector2(0.5f, 0.5f);
-            rt.anchoredPosition = offset;
-            rt.sizeDelta = size;
-            var img = go.GetComponent<Image>();
-            img.sprite = HollowSquareSprite();
-            img.color = color;
-            img.raycastTarget = false;
-            return go;
-        }
-
-        private static bool IsTagVisible(ItemInfoWindowLabels labels)
-        {
-            var t = labels.transform.Find("Caption Panel/TagPanel");
-            if (t == null)
-            {
-                t = labels.transform.Find("TagPanel");
-            }
-            return t != null && t.gameObject.activeSelf;
-        }
-
-        private static void DestroyChild(RectTransform parent, string name)
-        {
-            var old = parent.Find(name);
-            if (old != null)
-            {
-                UnityEngine.Object.Destroy(old.gameObject);
-            }
-        }
-
-        private static void SetLayerRecursive(GameObject go, int layer)
-        {
-            go.layer = layer;
-            foreach (Transform child in go.transform)
-            {
-                SetLayerRecursive(child.gameObject, layer);
-            }
-        }
-
-        private static IEnumerator FlashBack(Image a, Image b, Color restore)
-        {
-            yield return new WaitForSecondsRealtime(0.4f);
-            if (a != null) a.color = restore;
-            if (b != null) b.color = restore;
-        }
-
-        private static Sprite SolidSprite()
-        {
-            if (_solid == null)
-            {
-                var tex = new Texture2D(1, 1);
-                tex.SetPixel(0, 0, Color.white);
-                tex.Apply();
-                _solid = Sprite.Create(tex, new Rect(0, 0, 1, 1), new Vector2(0.5f, 0.5f));
-                _solid.hideFlags = HideFlags.HideAndDontSave;
-            }
-            return _solid;
-        }
-
-        private static Sprite HollowSquareSprite()
-        {
-            if (_hollowSquare == null)
-            {
-                const int s = 16;
-                const int border = 2;
-                var tex = new Texture2D(s, s, TextureFormat.RGBA32, false);
-                var clear = new Color(0, 0, 0, 0);
-                var px = new Color[s * s];
-                for (int y = 0; y < s; y++)
+                if (!Plugin.IdsEnabled.Value)
                 {
-                    for (int x = 0; x < s; x++)
-                    {
-                        bool edge = x < border || x >= s - border || y < border || y >= s - border;
-                        px[y * s + x] = edge ? Color.white : clear;
-                    }
+                    return;
                 }
-                tex.SetPixels(px);
-                tex.Apply();
-                _hollowSquare = Sprite.Create(tex, new Rect(0, 0, s, s), new Vector2(0.5f, 0.5f));
-                _hollowSquare.hideFlags = HideFlags.HideAndDontSave;
+                // Inspect windows only — the spec panel is reused by handbook/trader views.
+                if (__instance.GetComponentInParent<InfoWindow>() == null)
+                {
+                    return;
+                }
+                var item = PanelItem(__instance);
+                string id = item?.TemplateId;
+                if (string.IsNullOrEmpty(id) || item.Attributes == null)
+                {
+                    return;
+                }
+
+                var attr = new ItemAttribute((EItemAttributeId)IdTag.AttributeId)
+                {
+                    Name = IdTag.AttributeName,
+                    DisplayNameFunc = () => "ID: " + id,
+                    StringValue = () => id,
+                    DisplayType = () => EItemAttributeDisplayType.Compact,
+                    IsTextValueDisplayable = false,
+                };
+                // Appended last so the id tag lands right of the game's own tags.
+                item.Attributes.Add(attr);
+                __state = attr;
             }
-            return _hollowSquare;
+            catch (Exception ex)
+            {
+                Plugin.Log?.LogWarning($"ItemIdDisplay: could not add id tag — {ex.Message}");
+            }
+        }
+
+        // The attribute only needs to exist while the row is being built; the panels
+        // keep showing it afterwards. Removing it here keeps item.Attributes clean.
+        [PatchFinalizer]
+        private static void Finalizer(ItemSpecificationPanel __instance, ItemAttribute __state)
+        {
+            if (__state == null)
+            {
+                return;
+            }
+            try
+            {
+                PanelItem(__instance)?.Attributes?.Remove(__state);
+            }
+            catch
+            {
+                // Nothing sensible to do on a cleanup failure.
+            }
+        }
+    }
+
+    // Gives the fake attribute an icon so the tag looks like the others.
+    internal class AttributeIconPatch : ModulePatch
+    {
+        protected override MethodBase GetTargetMethod()
+        {
+            return AccessTools.Method(typeof(StaticIcons), "GetAttributeIcon", new[] { typeof(Enum) });
+        }
+
+        [PatchPrefix]
+        private static bool Prefix(Enum id, ref Sprite __result)
+        {
+            if (id is EItemAttributeId attrId && (int)attrId == IdTag.AttributeId)
+            {
+                __result = IdTag.Icon();
+                return false;
+            }
+            return true;
+        }
+    }
+
+    // Makes the id tag clickable: click = copy the raw id, text flashes green.
+    internal class CompactTagShowPatch : ModulePatch
+    {
+        private static readonly AccessTools.FieldRef<CompactCharacteristicPanel, ItemAttribute> PanelAttribute =
+            AccessTools.FieldRefAccess<CompactCharacteristicPanel, ItemAttribute>("ItemAttribute");
+
+        protected override MethodBase GetTargetMethod()
+        {
+            return AccessTools.Method(
+                typeof(CompactCharacteristicPanel),
+                "Show",
+                new[] { typeof(ItemAttribute), typeof(SimpleTooltip), typeof(bool), typeof(int) });
+        }
+
+        [PatchPostfix]
+        private static void Postfix(CompactCharacteristicPanel __instance)
+        {
+            try
+            {
+                var attr = PanelAttribute(__instance);
+                if (attr?.Id is not EItemAttributeId attrId || (int)attrId != IdTag.AttributeId)
+                {
+                    return;
+                }
+
+                string id = attr.StringValue?.Invoke();
+                if (string.IsNullOrEmpty(id))
+                {
+                    return;
+                }
+
+                // Invisible click layer over the whole tag.
+                var go = new GameObject("IdCopyClickArea", typeof(RectTransform), typeof(Image), typeof(IdTag.ClickProbe));
+                go.transform.SetParent(__instance.transform, false);
+                var rt = (RectTransform)go.transform;
+                rt.anchorMin = Vector2.zero;
+                rt.anchorMax = Vector2.one;
+                rt.offsetMin = Vector2.zero;
+                rt.offsetMax = Vector2.zero;
+                rt.SetAsLastSibling();
+                var img = go.GetComponent<Image>();
+                img.color = new Color(1f, 1f, 1f, 0f);
+                img.raycastTarget = true;
+                go.layer = __instance.gameObject.layer;
+
+                var nameText = __instance.NameText;
+                var probe = go.GetComponent<IdTag.ClickProbe>();
+                probe.OnClick = () =>
+                {
+                    GUIUtility.systemCopyBuffer = id;
+                    if (nameText != null)
+                    {
+                        var restore = nameText.color;
+                        nameText.color = Color.green;
+                        if (Plugin.Instance != null)
+                        {
+                            Plugin.Instance.StartCoroutine(IdTag.FlashBack(nameText, restore));
+                        }
+                    }
+                };
+            }
+            catch (Exception ex)
+            {
+                Plugin.Log?.LogWarning($"ItemIdDisplay: could not make id tag clickable — {ex.Message}");
+            }
         }
     }
 }

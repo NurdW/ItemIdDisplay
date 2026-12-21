@@ -1,11 +1,11 @@
 {
   "name": "ItemIdDisplay",
-  "version": "1.9.0",
+  "version": "1.9.1",
   "displayName": "Item ID Display",
   "author": "NurdW",
   "license": "GPL-3.0-or-later",
   "gitUrl": "https://github.com/NurdW/ItemIdDisplay",
-  "description": "Shows an item's TemplateId in the inspect window with a copy-to-clipboard button. Toggleable with a configurable key (default F7). Works for vanilla and modded items.",
+  "description": "Shows an item's TemplateId as a clickable attribute tag in the inspect window's bottom tag row (click copies the id). Toggleable with a configurable key (default F7). Works for vanilla and modded items.",
   "sptVersion": "~4.1.0",
   "dependencies": [],
   "incompatibilities": [],
