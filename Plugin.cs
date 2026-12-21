@@ -18,7 +18,7 @@ namespace ItemIdDisplay
     {
         public const string Guid = "com.slopbot.itemiddisplay";
         public const string Name = "Item ID Display";
-        public const string Version = "1.9.1";
+        public const string Version = "1.10.0";
 
         internal static ManualLogSource Log;
         internal static Plugin Instance;
